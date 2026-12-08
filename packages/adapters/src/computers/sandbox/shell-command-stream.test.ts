@@ -1,7 +1,10 @@
+import type { ProcessEvent } from "@rakazo/adapter-kit";
+import { expectLinearTime } from "@rakazo/contracts/test-timing";
 import { deferred } from "@rakazo/core/test-async";
 import { describe, expect, it } from "vitest";
 import { automated } from "../../messaging/automated-messages.prompt.js";
 import { TOOL_RESULT_TEXT_LIMIT } from "../../runtime/pi/pi-runtime-limits.js";
+import { redactShellStreams } from "./agent-environment.js";
 import {
   deliverFinishedShells,
   formatFinishedShellCommand,
@@ -47,6 +50,56 @@ describe("observeShellCommand", () => {
     expect(seen).toEqual(["hello\n"]);
     expect(observed.completion).toBeUndefined();
     expect(observed.result).toEqual({ stdout: "hello\n", stderr: "", code: 0 });
+  });
+
+  it("keeps the head and a late sign-in prompt after large output", async () => {
+    const exit = deferred();
+    const observed = await observeShellCommand(
+      (async function* () {
+        yield { type: "stdout" as const, data: "started\n" };
+        for (let i = 0; i < 32; i++) {
+          yield { type: "stdout" as const, data: "x".repeat(16 * 1024) };
+        }
+        yield { type: "stdout" as const, data: SIGN_IN };
+        await exit.promise;
+        yield { type: "exit" as const, code: 0 };
+      })(),
+      { secrets: [], idleMs: 0 },
+    );
+    expect(isRunningShellCommand(observed.result)).toBe(true);
+    expect(observed.result.stdout.length).toBeLessThan(256 * 1024);
+    expect(observed.result.stdout).toMatch(/^started\n.*output omitted/s);
+    expect(observed.result.stdout.endsWith(SIGN_IN)).toBe(true);
+    exit.resolve();
+    await observed.completion;
+  });
+
+  it("hides secrets cut through at either edge in live and finished output", async () => {
+    const half = 64 * 1024;
+    const secret = "prefixSECRET-suffixSECRET";
+    const input =
+      "start:" +
+      "x".repeat(half - "start:".length - 12) +
+      secret +
+      "x".repeat(half) +
+      secret +
+      "x".repeat(half - 12 - ":end".length) +
+      ":end";
+    const check = (text: string) => {
+      expect(text).toMatch(/^start:.*output omitted.*:end$/s);
+      expect(text).not.toContain("prefixSECRET");
+      expect(text).not.toContain("suffixSECRET");
+    };
+    const seen: string[] = [];
+    const observed = await observeShellCommand(
+      (async function* () {
+        yield { type: "stdout" as const, data: input.slice(0, -half) };
+        yield { type: "stdout" as const, data: input.slice(-half) };
+      })(),
+      { secrets: [secret], onOutput: (snapshot) => seen.push(snapshot.stdout) },
+    );
+    check(seen.at(-1)!);
+    check(observed.result.stdout);
   });
 
   it.each([
@@ -331,7 +384,152 @@ describe("observeShellCommand", () => {
     expect(joined).not.toContain("SECRET123");
     expect(seen.every((line) => !line.includes("SECRET123"))).toBe(true);
   });
+
+  it("redacts a secret however the chunks split it, including across the two streams", async () => {
+    const secret = "super-secret-token";
+    const text = `before ${secret} after ${secret}`;
+    for (let size = 1; size <= text.length; size += 1) {
+      const seen: string[] = [];
+      const observed = await observeShellCommand(streamChunks([{ stdout: text }], size), {
+        secrets: [secret],
+        idleMs: 60_000,
+        quietMs: 60_000,
+        onOutput: (snapshot) => seen.push(snapshot.stdout),
+      });
+      expect(observed.result.stdout, `chunks of ${size}`).toBe(
+        redactShellStreams({ stdout: text, stderr: "" }, [secret]).stdout,
+      );
+      expect(observed.result.stderr).toBe("");
+      expect(seen.every((line) => !line.includes(secret))).toBe(true);
+    }
+
+    const stdout = "pre SECR";
+    const stderr = "ET123 post";
+    const seen: string[] = [];
+    const observed = await observeShellCommand(streamChunks([{ stdout }, { stderr }], 1), {
+      secrets: ["SECRET123"],
+      idleMs: 60_000,
+      quietMs: 60_000,
+      onOutput: (snapshot) => seen.push(`${snapshot.stdout}${snapshot.stderr}`),
+    });
+    const expected = redactShellStreams({ stdout, stderr }, ["SECRET123"]);
+    expect(observed.result.stdout).toBe(expected.stdout);
+    expect(observed.result.stderr).toBe(expected.stderr);
+    expect(seen.every((line) => !line.includes("SECRET123"))).toBe(true);
+  });
+
+  it("redacts a secret added while the command is still printing", async () => {
+    const secrets = ["aaaa-secret-one!!"];
+    const observed = await observeShellCommand(
+      (async function* () {
+        yield { type: "stdout" as const, data: "prefix bbbb-sec" };
+        yield { type: "stdout" as const, data: "ret-two and aaaa-secret-one!! end" };
+        yield { type: "exit" as const, code: 0 };
+      })(),
+      {
+        secrets,
+        idleMs: 60_000,
+        quietMs: 60_000,
+        onOutput: () => {
+          if (!secrets.includes("bbbb-secret-two")) secrets.push("bbbb-secret-two");
+        },
+      },
+    );
+    expect(observed.result.stdout).toBe("prefix [redacted] and [redacted] end");
+    expect(observed.result.stdout).not.toContain("bbbb-secret-two");
+    expect(observed.result.stdout).not.toContain("aaaa-secret-one!!");
+  });
+
+  it("redacts a secret whose prefix was already printed before it was known", async () => {
+    const secrets = ["abcd"];
+    const stdout = "hello bbbb-secret-two done";
+    const observed = await observeShellCommand(
+      (async function* () {
+        yield { type: "stdout" as const, data: "hello bbbb-sec" };
+        yield { type: "stdout" as const, data: "ret-two done" };
+        yield { type: "exit" as const, code: 0 };
+      })(),
+      {
+        secrets,
+        idleMs: 60_000,
+        quietMs: 60_000,
+        onOutput: () => {
+          if (!secrets.includes("bbbb-secret-two")) secrets.push("bbbb-secret-two");
+        },
+      },
+    );
+    const expected = redactShellStreams({ stdout, stderr: "" }, ["abcd", "bbbb-secret-two"]);
+    expect(observed.result.stdout).toBe(expected.stdout);
+    expect(observed.result.stdout).not.toContain("bbbb-secret-two");
+  });
+
+  it("withholds a secret prefix after a long stream", async () => {
+    const secret = "super-secret-token";
+    const exit = deferred();
+    const observed = await observeShellCommand(
+      (async function* () {
+        yield { type: "stdout" as const, data: `${"y".repeat(200_000)} ${secret} ` };
+        yield { type: "stdout" as const, data: "tail super-" };
+        await exit.promise;
+        yield { type: "stdout" as const, data: "secret-token end\n" };
+        yield { type: "exit" as const, code: 0 };
+      })(),
+      { secrets: [secret], idleMs: 30, quietMs: 30 },
+    );
+    expect(observed.result.stdout).not.toContain(secret);
+    expect(observed.result.stdout).not.toContain("super-");
+    expect(observed.result.stdout).toContain("[redacted]");
+    exit.resolve();
+    const final = await observed.completion;
+    expect(final?.stdout).not.toContain(secret);
+    expect(final?.stdout).toContain("[redacted]");
+    expect(final?.stdout.endsWith("end\n")).toBe(true);
+  });
+
+  it("redacts several megabytes of small chunks in about one pass", async () => {
+    const secret = "super-secret-token-value";
+    const chunk = "y".repeat(128);
+    const count = Math.ceil((4 * 1024 * 1024) / chunk.length);
+    await expectLinearTime(() =>
+      observeShellCommand(
+        (async function* () {
+          for (let index = 0; index < count; index += 1) {
+            yield {
+              type: "stdout" as const,
+              data: index === count - 1 ? `${chunk} ${secret}\n` : chunk,
+            };
+          }
+          yield { type: "exit" as const, code: 0 };
+        })(),
+        {
+          secrets: [secret],
+          idleMs: 60_000,
+          quietMs: 60_000,
+          onOutput: () => undefined,
+        },
+      ).then((observed) => {
+        expect(observed.result.stdout).toContain("[redacted]");
+        expect(observed.result.stdout).not.toContain(secret);
+        expect(observed.result.stderr).not.toContain(secret);
+      }),
+    );
+  });
 });
+
+async function* streamChunks(
+  parts: Array<{ stdout?: string; stderr?: string }>,
+  size: number,
+): AsyncGenerator<ProcessEvent> {
+  for (const part of parts) {
+    const text = part.stdout ?? part.stderr ?? "";
+    for (let at = 0; at < text.length; at += size) {
+      const data = text.slice(at, at + size);
+      if (part.stdout === undefined) yield { type: "stderr", data };
+      else yield { type: "stdout", data };
+    }
+  }
+  yield { type: "exit", code: 0 };
+}
 
 describe("deliverFinishedShells", () => {
   it("waits until the command exits, then hands the bot the final output", async () => {

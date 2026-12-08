@@ -1,10 +1,11 @@
 import { setImmediate } from "node:timers/promises";
 import type { ProcessEvent } from "@rakazo/adapter-kit";
+import { SandboxCwdMissingError } from "@rakazo/adapter-kit";
 import { redactSecrets } from "@rakazo/core";
 import { automated } from "../../messaging/automated-messages.prompt.js";
 import { shortenPlainText } from "../../runtime/context/context-selection.js";
 import { TOOL_RESULT_TEXT_LIMIT } from "../../runtime/pi/pi-runtime-limits.js";
-import { redactShellStreams } from "./agent-environment.js";
+import { createShellOutputRedactor } from "./shell-output-redactor.js";
 
 /**
  * Device-code logins print a code and then wait. Once that output goes quiet,
@@ -30,11 +31,10 @@ const ONE_TIME_CODE =
 // A prompt is the latest output, so only the end of each stream is checked, which keeps long
 // logs cheap. The link and the code may be on different streams.
 const SIGN_IN_PROMPT_SCAN_CHARS = 4_000;
+const SHELL_OUTPUT_HALF_CHARS = (256 * 1024) / 4;
 
 function showsSignInPrompt(snapshot: ShellCommandSnapshot): boolean {
-  const recent = [snapshot.stdout, snapshot.stderr].map((stream) =>
-    stream.slice(-SIGN_IN_PROMPT_SCAN_CHARS),
-  );
+  const recent = [snapshot.stdout, snapshot.stderr];
   return (
     recent.some((stream) => SIGN_IN_LINK.test(stream)) &&
     recent.some((stream) => ONE_TIME_CODE.test(stream))
@@ -185,8 +185,7 @@ export async function observeShellCommand(
 }> {
   const idleMs = options.idleMs ?? SHELL_STREAM_IDLE_MS;
   const quietMs = options.quietMs ?? SHELL_STREAM_QUIET_MS;
-  let stdout = "";
-  let stderr = "";
+  const output = createShellOutputRedactor(options.secrets, SHELL_OUTPUT_HALF_CHARS);
   let code: number | undefined;
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -195,8 +194,7 @@ export async function observeShellCommand(
     resolveIdle = resolve;
   });
 
-  const redact = (snapshot: ShellCommandSnapshot, withholdPartial: boolean): ShellCommandSnapshot =>
-    redactShellStreams(snapshot, options.secrets, { withholdPartial });
+  const snapshot = (withholdPartial: boolean) => output.snapshot(withholdPartial);
 
   const clearIdle = () => {
     if (timer) clearTimeout(timer);
@@ -215,25 +213,31 @@ export async function observeShellCommand(
   const done = (async (): Promise<FinishedShellCommand> => {
     try {
       for await (const event of events) {
-        if (event.type === "stdout") stdout += event.data;
-        else if (event.type === "stderr") stderr += event.data;
+        if (event.type === "stdout") output.appendStdout(event.data);
+        else if (event.type === "stderr") output.appendStderr(event.data);
         else if (event.type === "exit") {
           code = event.code;
           break;
         } else continue;
-        const published = redact({ stdout, stderr }, true);
         try {
-          options.onOutput?.(published);
+          options.onOutput?.(snapshot(true));
         } catch {
           // Live output is a view. A failed update must not kill the command.
         }
-        if (stdout.length > 0 || stderr.length > 0) {
-          armIdle(showsSignInPrompt({ stdout, stderr }) ? idleMs : quietMs);
+        const recent = {
+          stdout: output.recentStdout(SIGN_IN_PROMPT_SCAN_CHARS),
+          stderr: output.recentStderr(SIGN_IN_PROMPT_SCAN_CHARS),
+        };
+        if (recent.stdout || recent.stderr) {
+          armIdle(showsSignInPrompt(recent) ? idleMs : quietMs);
         }
       }
     } catch (error) {
       // Providers may include command environment values in errors. Never expose the raw
       // error or its cause to runtime tool handling or a background completion observer.
+      if (error instanceof SandboxCwdMissingError) {
+        throw new SandboxCwdMissingError(error.workspace);
+      }
       throw new Error(
         redactSecrets(error instanceof Error ? error.message : String(error), options.secrets),
       );
@@ -242,7 +246,7 @@ export async function observeShellCommand(
       finished = true;
       resolveIdle?.("done");
     }
-    return { ...redact({ stdout, stderr }, false), code: code ?? 0 };
+    return { ...snapshot(false), code: code ?? 0 };
   })();
 
   const reason = await Promise.race([
@@ -258,7 +262,7 @@ export async function observeShellCommand(
   return {
     // The process is still running, so an unfinished secret prefix stays out of the
     // tool result. The completion publishes the rest once the command exits.
-    result: { ...redact({ stdout, stderr }, true), code: null, running: true },
+    result: { ...snapshot(true), code: null, running: true },
     completion: done,
   };
 }

@@ -822,9 +822,11 @@ export function sanitizeJsonValue<T>(value: T): T {
   return value;
 }
 
-export function createStreamingRedactor(secrets: string[]) {
+export function createStreamingRedactor(secrets: string[], options?: { sanitize?: boolean }) {
   const values = protectedValues(secrets);
   const matcher = createSecretMatcher(values);
+  // Callers that publish command output turn this off, so only secrets change the bytes.
+  const sanitize = options?.sanitize !== false;
   // A loop, not a spread: a Vault of many-line values can pass more lengths than a call takes.
   const maxLength = values.reduce((longest, value) => Math.max(longest, value.length), 0);
   let buffer = "";
@@ -856,7 +858,7 @@ export function createStreamingRedactor(secrets: string[]) {
       buffer = output.slice(-1) + buffer;
       output = output.slice(0, -1);
     }
-    return sanitizeUtf16ForJson(output);
+    return sanitize ? sanitizeUtf16ForJson(output) : output;
   };
 
   return {
@@ -866,6 +868,24 @@ export function createStreamingRedactor(secrets: string[]) {
     },
     finish() {
       return drain(true);
+    },
+    /** What `finish` would emit, without dropping the held tail. A later `push` still sees it. */
+    preview() {
+      const held = buffer;
+      const heldCovered = covered;
+      try {
+        return drain(true);
+      } finally {
+        buffer = held;
+        covered = heldCovered;
+      }
+    },
+    /**
+     * Raw tail not yet emitted. Skips a suffix already covered by a placeholder, so replaying
+     * it after the secret list grows cannot print that value a second time.
+     */
+    uncommitted() {
+      return buffer.slice(covered);
     },
     /**
      * Drops what is held back without showing it, but keeps matching against it, so a value
