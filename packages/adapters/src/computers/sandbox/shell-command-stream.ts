@@ -1,12 +1,11 @@
 import { setImmediate } from "node:timers/promises";
 import type { ProcessEvent } from "@rakazo/adapter-kit";
 import { SandboxCwdMissingError } from "@rakazo/adapter-kit";
-import { redactedRanges, redactSecrets } from "@rakazo/core";
-import { BoundedCommandOutput, COMMAND_OUTPUT_OMITTED } from "@rakazo/core/node/sandbox-command";
+import { redactSecrets } from "@rakazo/core";
 import { automated } from "../../messaging/automated-messages.prompt.js";
 import { shortenPlainText } from "../../runtime/context/context-selection.js";
 import { TOOL_RESULT_TEXT_LIMIT } from "../../runtime/pi/pi-runtime-limits.js";
-import { redactShellStreams } from "./agent-environment.js";
+import { createShellOutputRedactor } from "./shell-output-redactor.js";
 
 /**
  * Device-code logins print a code and then wait. Once that output goes quiet,
@@ -167,72 +166,6 @@ async function finishOrAbort(
   ]);
 }
 
-function redactCommandWindows(
-  stdout: BoundedCommandOutput,
-  stderr: BoundedCommandOutput,
-  secrets: string[],
-  withholdPartial: boolean,
-): ShellCommandSnapshot {
-  const out = stdout.windows;
-  const err = stderr.windows;
-  if (out.head === undefined && err.head === undefined) {
-    return redactShellStreams({ stdout: out.tail, stderr: err.tail }, secrets, { withholdPartial });
-  }
-  // The run's secrets can grow while the command runs, so measure them on each snapshot.
-  const margin = secrets.reduce((max, secret) => Math.max(max, secret.length - 1), 0);
-  if (margin >= SHELL_OUTPUT_HALF_CHARS) {
-    return {
-      stdout: out.tail ? COMMAND_OUTPUT_OMITTED : "",
-      stderr: err.tail ? COMMAND_OUTPUT_OMITTED : "",
-    };
-  }
-  // Find matches before dropping the context at either cut. Move a cut past
-  // any match it intersects in raw text, since redaction changes text lengths.
-  const joinedText = out.tail + (err.head ?? err.tail);
-  const start = out.head === undefined ? 0 : margin;
-  const end = joinedText.length - (err.head === undefined ? 0 : margin);
-  const [safeStart, safeEnd] = secretSafeWindow(joinedText, start, end, secrets);
-  const joined = redactShellStreams(
-    {
-      stdout: out.tail.slice(safeStart, safeEnd),
-      stderr: joinedText.slice(Math.max(out.tail.length, safeStart), safeEnd),
-    },
-    secrets,
-    { withholdPartial },
-  );
-  const clipWindow = (text: string, start: number, end: number) => {
-    const [safeStart, safeEnd] = secretSafeWindow(text, start, end, secrets);
-    return text.slice(safeStart, safeEnd);
-  };
-  return {
-    stdout:
-      out.head === undefined
-        ? joined.stdout
-        : redactSecrets(clipWindow(out.head, 0, out.head.length - margin), secrets) +
-          COMMAND_OUTPUT_OMITTED +
-          joined.stdout,
-    stderr:
-      err.head === undefined
-        ? joined.stderr
-        : joined.stderr +
-          COMMAND_OUTPUT_OMITTED +
-          redactShellStreams(
-            { stdout: "", stderr: clipWindow(err.tail, margin, err.tail.length) },
-            secrets,
-            { withholdPartial },
-          ).stderr,
-  };
-}
-
-function secretSafeWindow(text: string, start: number, end: number, secrets: string[]) {
-  if (start === 0 && end === text.length) return [start, end] as const;
-  for (const [matchStart, matchEnd] of redactedRanges(text, secrets)) {
-    if (matchStart < start && start < matchEnd) start = matchEnd;
-    if (matchStart < end && end < matchEnd) end = matchStart;
-  }
-  return [start, end] as const;
-}
-
 /**
  * Read a command stream. When output arrives and then stays quiet, return it before exit
  * and keep collecting the rest on `completion`. A sign-in prompt returns after `idleMs`,
@@ -252,8 +185,7 @@ export async function observeShellCommand(
 }> {
   const idleMs = options.idleMs ?? SHELL_STREAM_IDLE_MS;
   const quietMs = options.quietMs ?? SHELL_STREAM_QUIET_MS;
-  const stdout = new BoundedCommandOutput(SHELL_OUTPUT_HALF_CHARS);
-  const stderr = new BoundedCommandOutput(SHELL_OUTPUT_HALF_CHARS);
+  const output = createShellOutputRedactor(options.secrets, SHELL_OUTPUT_HALF_CHARS);
   let code: number | undefined;
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -262,8 +194,7 @@ export async function observeShellCommand(
     resolveIdle = resolve;
   });
 
-  const snapshot = (withholdPartial: boolean) =>
-    redactCommandWindows(stdout, stderr, options.secrets, withholdPartial);
+  const snapshot = (withholdPartial: boolean) => output.snapshot(withholdPartial);
 
   const clearIdle = () => {
     if (timer) clearTimeout(timer);
@@ -282,8 +213,8 @@ export async function observeShellCommand(
   const done = (async (): Promise<FinishedShellCommand> => {
     try {
       for await (const event of events) {
-        if (event.type === "stdout") stdout.append(event.data);
-        else if (event.type === "stderr") stderr.append(event.data);
+        if (event.type === "stdout") output.appendStdout(event.data);
+        else if (event.type === "stderr") output.appendStderr(event.data);
         else if (event.type === "exit") {
           code = event.code;
           break;
@@ -294,8 +225,8 @@ export async function observeShellCommand(
           // Live output is a view. A failed update must not kill the command.
         }
         const recent = {
-          stdout: stdout.recent(SIGN_IN_PROMPT_SCAN_CHARS),
-          stderr: stderr.recent(SIGN_IN_PROMPT_SCAN_CHARS),
+          stdout: output.recentStdout(SIGN_IN_PROMPT_SCAN_CHARS),
+          stderr: output.recentStderr(SIGN_IN_PROMPT_SCAN_CHARS),
         };
         if (recent.stdout || recent.stderr) {
           armIdle(showsSignInPrompt(recent) ? idleMs : quietMs);

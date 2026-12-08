@@ -6,8 +6,29 @@ export function redactShellStreams(
   options?: { withholdPartial?: boolean },
 ): { stdout: string; stderr: string } {
   const values = secrets.filter((secret) => secret.length > 0);
-  let stdout = redactSecrets(snapshot.stdout, values);
-  let stderr = redactSecrets(snapshot.stderr, values);
+  return redactShellStreamBoundary(
+    {
+      stdout: redactSecrets(snapshot.stdout, values),
+      stderr: redactSecrets(snapshot.stderr, values),
+    },
+    values,
+    options,
+  );
+}
+
+/**
+ * `stdout` and `stderr` are already redacted on their own. A value can still cross from the
+ * end of stdout into stderr, and a command that is still running holds an unfinished prefix.
+ */
+export function redactShellStreamBoundary(
+  snapshot: { stdout: string; stderr: string },
+  secrets: readonly string[],
+  options?: { withholdPartial?: boolean },
+): { stdout: string; stderr: string } {
+  const values = secrets.filter((secret) => secret.length > 0);
+  if (values.length === 0) return snapshot;
+  let stdout = snapshot.stdout;
+  let stderr = snapshot.stderr;
   for (let pass = 0; pass < values.length; pass++) {
     let changed = false;
     for (const secret of values) {

@@ -1094,6 +1094,25 @@ describe("createStreamingRedactor", () => {
     expect(output.join("")).toBe("x [redacted] y");
   });
 
+  it("previews an unfinished value without giving up the held text", () => {
+    const secret = "hunter123xyz";
+    const text = `before ${secret} after`;
+    const redactor = createStreamingRedactor([secret]);
+    const first = redactor.push(text.slice(0, 10));
+    const preview = redactor.preview();
+    expect(redactor.preview()).toBe(preview);
+    expect(`${first}${preview}`).not.toContain(secret);
+    const rest = redactor.push(text.slice(10)) + redactor.finish();
+    expect(`${first}${rest}`).toBe(redactSecrets(text, [secret]));
+    expect(`${first}${rest}`).not.toContain(secret);
+    expect(redactor.preview()).toBe("");
+  });
+
+  it("keeps command bytes that are not secrets when sanitizing is off", () => {
+    const redactor = createStreamingRedactor([], { sanitize: false });
+    expect(redactor.push("a\u0000b") + redactor.finish()).toBe("a\u0000b");
+  });
+
   it("does not delay chunks when there are no known secrets", () => {
     const redactor = createStreamingRedactor([]);
     expect(redactor.push("hello")).toBe("hello");

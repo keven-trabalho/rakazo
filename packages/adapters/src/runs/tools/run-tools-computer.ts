@@ -672,8 +672,10 @@ export const computerTools: ToolHandlers = {
         {
           secrets: ctx.secrets,
           onOutput: (snapshot) => {
-            const output = commandOutput(snapshot, true);
-            if (output) publishRunning(output);
+            // Already redacted, including a value split across chunks. Scanning the snapshot
+            // again would walk the retained window on every chunk.
+            const text = `${snapshot.stdout}${snapshot.stderr}`;
+            if (text) publishRunning(text);
           },
         },
       ).finally(async () => {
