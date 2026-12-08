@@ -10,6 +10,7 @@ import { MAX_BROWSER_UPLOAD_FILES } from "@rakazo/adapter-kit";
 import type { PurchaseCardField } from "@rakazo/contracts";
 import { PURCHASE_CARD_FIELDS } from "@rakazo/contracts";
 import { getLogger } from "@rakazo/logging";
+import { internalAgentToolResult } from "../approvals/approval-effect.js";
 import { redactConnectorPayload } from "../integrations/connector-safety.js";
 import type { PurchaseApproval } from "../payments/purchase-gate.js";
 import { MAX_ACTIONS_PER_CALL } from "../runs/turn/tool-loop.js";
@@ -26,6 +27,7 @@ export const BROWSER_ACT_KINDS = [
   "fill_card",
   "fill_pay_token",
   "fill_code",
+  "close_tab",
 ] as const;
 const MAX_QUERY = 200;
 const NAVIGATE_URL_REQUIRED = "An HTTP(S) URL without embedded credentials is required";
@@ -409,6 +411,14 @@ export function parseBrowserActions(value: unknown): BrowserActInput[] {
       `browser_act accepts at most ${MAX_ACTIONS_PER_CALL} actions but got ${value.length}; none ran. Send the first ${MAX_ACTIONS_PER_CALL} or fewer now, then the rest in a separate call.`,
     );
   }
+  if (
+    value.some(
+      (raw) => !!raw && typeof raw === "object" && (raw as { kind?: unknown }).kind === "close_tab",
+    ) &&
+    value.length !== 1
+  ) {
+    throw new BrowserToolInputError("browser_act close_tab is its own call");
+  }
   return value.map((raw, index) => {
     if (!raw || typeof raw !== "object") {
       throw new BrowserToolInputError(`browser_act action ${index} must be an object`);
@@ -419,6 +429,20 @@ export function parseBrowserActions(value: unknown): BrowserActInput[] {
       throw new BrowserToolInputError(
         `browser_act action ${index} needs kind: ${BROWSER_ACT_KINDS.join(", ")}`,
       );
+    }
+    if (kind === "close_tab") {
+      const url = typeof action.url === "string" ? action.url.trim() : "";
+      if (!url) return { kind };
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new BrowserToolInputError(NAVIGATE_URL_REQUIRED);
+      }
+      if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) {
+        throw new BrowserToolInputError(NAVIGATE_URL_REQUIRED);
+      }
+      return { kind, url };
     }
     const ref = String(action.ref ?? "").trim();
     if (kind === "fill_pay_token") {
@@ -519,7 +543,11 @@ export function browserResultForModel<T>(result: T): T | AgentToolExecutionResul
   if (!Array.isArray(elements) || typeof view.tree !== "string") return result;
   const text = JSON.stringify(view);
   if (text.length > TOOL_RESULT_TEXT_LIMIT) return result;
-  return { kind: "agent_tool_result", content: [{ type: "text", text }], details: result };
+  return internalAgentToolResult({
+    kind: "agent_tool_result",
+    content: [{ type: "text", text }],
+    details: result,
+  });
 }
 
 function withBotPaths<T extends { downloads?: BrowserDownload[] }>(
