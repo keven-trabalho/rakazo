@@ -6,6 +6,11 @@ services:
   postgres:
     image: ${POSTGRES_IMAGE:-postgres:16@sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5}
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
     security_opt:
       - no-new-privileges:true
     pids_limit: 512
@@ -42,6 +47,11 @@ services:
       - "true"
     network_mode: none
     restart: "no"
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
   data-init:
     image: ${BUSYBOX_IMAGE:-busybox:1}
     command:
@@ -62,11 +72,21 @@ services:
       - +
     network_mode: none
     restart: "no"
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
     volumes:
       - appdata:/data
   supervisor:
     image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
     command:
       - pnpm
       - --filter
@@ -145,6 +165,11 @@ services:
       - pnpm
       - db:deploy
     restart: "no"
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -170,6 +195,11 @@ services:
   api:
     image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
     working_dir: /app/apps/api
     command:
       - node
@@ -230,6 +260,9 @@ services:
       USER_DEVICES_ENABLED:
       RAKAZO_MESSAGE_USER_MAX_CHARS:
       RAKAZO_BOT_MEMORY_MAX_KB:
+      RAKAZO_MAX_PARALLEL_SUBAGENTS:
+      RAKAZO_OPERATOR_INSTRUCTIONS:
+      RAKAZO_OPERATOR_INSTRUCTIONS_FILE:
       TEACH_RECORDING_TTL_MS:
       STUCK_WORK_NOTIFY_AFTER_MS:
       STUCK_WORK_EXPIRE_AFTER_MS:
@@ -658,6 +691,11 @@ services:
   worker:
     image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
     working_dir: /app/apps/worker
     command:
       - node
@@ -728,6 +766,9 @@ services:
       USER_DEVICES_ENABLED:
       RAKAZO_MESSAGE_USER_MAX_CHARS:
       RAKAZO_BOT_MEMORY_MAX_KB:
+      RAKAZO_MAX_PARALLEL_SUBAGENTS:
+      RAKAZO_OPERATOR_INSTRUCTIONS:
+      RAKAZO_OPERATOR_INSTRUCTIONS_FILE:
       TEACH_RECORDING_TTL_MS:
       STUCK_WORK_NOTIFY_AFTER_MS:
       STUCK_WORK_EXPIRE_AFTER_MS:
@@ -1086,6 +1127,11 @@ services:
   web:
     image: ${RAKAZO_IMAGE:-ghcr.io/elie222/rakazo/app}:${RAKAZO_IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
     working_dir: /app/apps/web
     command:
       - node_modules/.bin/vite
@@ -1136,6 +1182,11 @@ services:
     profiles:
       - tailscale-ingress
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
     security_opt:
       - no-new-privileges:true
     environment:
@@ -1158,6 +1209,11 @@ services:
     profiles:
       - tailscale
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
     security_opt:
       - no-new-privileges:true
     environment:

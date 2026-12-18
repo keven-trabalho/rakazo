@@ -165,6 +165,24 @@ describe("starting a background helper", () => {
     await expect(startBackgroundHelper(asking.ctx, START)).resolves.toMatchObject({ ok: true });
   });
 
+  it.each([
+    ["2", 2],
+    [" 50 ", 50],
+    ["", 4],
+    ["0", 4],
+    ["-1", 4],
+    ["2.5", 4],
+    ["lots", 4],
+  ])("with RAKAZO_MAX_PARALLEL_SUBAGENTS=%j allows %i working helpers", async (value, limit) => {
+    vi.stubEnv("RAKAZO_MAX_PARALLEL_SUBAGENTS", value);
+    const full = harness({ helperStatuses: Array(limit).fill("running") });
+    await expect(startBackgroundHelper(full.ctx, START)).resolves.toEqual({
+      error: expect.stringContaining(`${limit} subagents are already working`),
+    });
+    const free = harness({ helperStatuses: Array(limit - 1).fill("running") });
+    await expect(startBackgroundHelper(free.ctx, START)).resolves.toMatchObject({ ok: true });
+  });
+
   it("preserves the source user's attachments on the independent run", async () => {
     const h = harness();
     h.ctx.run.sourceMessageId = "user-message";
@@ -301,7 +319,7 @@ describe("starting a background helper", () => {
         modelProvider: "opencode-go",
         modelId: "claude-haiku-5-5",
       }),
-    ).resolves.toEqual({ ok: true, name: "scout", note: startedNote("scout") });
+    ).resolves.toEqual({ ok: true, id: "card", name: "scout", note: startedNote("scout") });
     expect(h.createRun).toHaveBeenCalledWith({
       data: expect.objectContaining({
         modelProvider: "opencode-go",
@@ -326,7 +344,7 @@ describe("starting a background helper", () => {
         modelProvider: "OpenCode Go",
         modelId: "opencode-go/claude-haiku-5-5",
       }),
-    ).resolves.toEqual({ ok: true, name: "scout", note: startedNote("scout") });
+    ).resolves.toEqual({ ok: true, id: "card", name: "scout", note: startedNote("scout") });
     expect(h.createRun).toHaveBeenCalledWith({
       data: expect.objectContaining({
         modelProvider: "opencode-go",
@@ -356,6 +374,7 @@ describe("starting a background helper", () => {
     } as unknown as ToolCall;
     await expect(messagingTools.run_subagent!(h.ctx, call)).resolves.toEqual({
       ok: true,
+      id: "card",
       name: "scout",
       note: startedNote("scout"),
     });
