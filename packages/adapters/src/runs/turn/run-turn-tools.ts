@@ -3,7 +3,7 @@ import { getLogger } from "@rakazo/logging";
 import { isToolPauseResult } from "../../approvals/approval-effect.js";
 import { returnBotMessageOutcome } from "../../messaging/bot-messages.js";
 import { clearRoutineBackoff } from "../../routines/routine-backoff.js";
-import { connectorStepNames } from "../../runtime/pi/tools/pi-runtime-tools.js";
+import { connectorStepNames } from "../../runtime/pi/tools/tool-activity.js";
 import type { RunContext } from "../assembly/run-context.js";
 import { publishMessage, redactBlocks } from "../assembly/run-messages.js";
 import {
@@ -55,9 +55,12 @@ function showToolStep(ctx: RunContext, event: RuntimeEvent<"tool">) {
   const early = reply.earlyCompletions?.get(event.executionId);
   reply.earlyCompletions?.delete(event.executionId);
   if (ownStep) {
-    reply.toolStepCalls.set(event.executionId, {
-      arguments: keptToolArguments(event.args, ctx.secrets),
-    });
+    reply.toolStepCalls.set(
+      event.executionId,
+      event.viaCodeMode
+        ? { viaCodeMode: true }
+        : { arguments: keptToolArguments(event.args, ctx.secrets) },
+    );
     if (early) keepToolStepResult(reply, early, ctx.secrets);
   }
   reply.toolCalls.push(

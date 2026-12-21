@@ -570,6 +570,19 @@ describe("Pi runtime transient model retries", () => {
     expect(providerState.delay).toHaveBeenCalledOnce();
   });
 
+  it("skips the entire session log when a later answer could repeat a position", async () => {
+    const input = request();
+    input.tools[0]!.name = "get_current_location";
+    const start = vi
+      .spyOn(PiJsonlSessionRecorder.prototype, "start")
+      .mockResolvedValue({ appendMessage: vi.fn() });
+    providerState.stream.mockImplementation(() =>
+      stream(primary, message(primary, [{ type: "text", text: "45.500" }], "stop")),
+    );
+    await run(input, [], new PiAgentRuntime({ sessionRoot: "fixture-sessions" }));
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("does not recover idle after partial text", async () => {
     const content: AssistantMessage["content"] = [{ type: "text", text: "partial" }];
     providerState.stream.mockImplementation(() =>
@@ -3911,6 +3924,11 @@ describe("Pi runtime reasoning efforts an endpoint refuses", () => {
     '400: {"message":"reasoning_effort must be one of: low, medium, high, max","type":"invalid_request_error","param":"","code":null}';
 
   it.each([
+    [
+      '400: {"message":"`reasoning_effort` is not supported with this model"}',
+      "medium",
+      ["medium", "off", "off"],
+    ],
     [refused, "minimal", ["minimal", "low", "low"]],
     [refused, "off", ["off", "off", "off"]],
     [
