@@ -7,31 +7,7 @@ import {
   rpc,
   signup,
 } from "../helpers/helpers";
-
-const server: McpServer = {
-  id: "mcp-agents-server",
-  spaceId: "mcp-agents-workspace",
-  slug: "search-console",
-  name: "Search Console",
-  description: "",
-  transport: "streamable_http",
-  endpoint: "https://mcp.search-console.test/mcp",
-  command: null,
-  hasArgs: false,
-  envKeys: [],
-  fileKeys: [],
-  headerKeys: [],
-  hasSecret: false,
-  oauthStatus: "none",
-  oauthClientId: null,
-  health: { status: "ok", message: null, toolCount: 7, checkedAt: "2026-10-30T00:00:00.000Z" },
-  enabled: true,
-  verbatimResults: false,
-  allBots: true,
-  revision: 1,
-  createdAt: "2026-10-30T00:00:00.000Z",
-  updatedAt: "2026-10-30T00:00:00.000Z",
-};
+import { searchConsoleServer as server } from "./mcp-server-fixture";
 
 test("a server the user adds reaches every bot until they pick some", async ({
   page,
@@ -48,7 +24,7 @@ test("a server the user adds reaches every bot until they pick some", async ({
     .route("**/rpc/mcp/servers/list", (route) =>
       route.fulfill({ contentType: "application/json", body: JSON.stringify({ json: servers }) }),
     );
-  await page.context().route("**/rpc/mcp/servers/create", async (route) => {
+  await page.context().route("**/rpc/mcp/servers/create*", async (route) => {
     servers.push(server);
     await route.fulfill({
       contentType: "application/json",
@@ -78,7 +54,7 @@ test("a server the user adds reaches every bot until they pick some", async ({
   });
 
   await page.getByRole("button", { name: "Connect apps", exact: true }).click();
-  await openIntegrationsAdd(page, "Manage MCP servers");
+  await openIntegrationsAdd(page, "MCP server");
   await page.getByLabel("Server name").fill("Search Console");
   await page.getByLabel("Server URL").fill(server.endpoint!);
   await captureScreenshot(page, testInfo, "mcp-agents-add");
@@ -88,10 +64,10 @@ test("a server the user adds reaches every bot until they pick some", async ({
   await captureScreenshot(page, testInfo, "mcp-agents");
 
   await access.getByRole("button").click();
-  const chief = page.getByRole("menuitemcheckbox", { name: "Chief", exact: true });
-  await expect(chief).toBeVisible();
+  const firstBot = page.getByRole("menuitemcheckbox", { name: "Rakazo", exact: true });
+  await expect(firstBot).toBeVisible();
   await captureScreenshot(page, testInfo, "mcp-agents-menu");
-  await chief.click();
+  await firstBot.click();
   await page.keyboard.press("Escape");
   await expect(access).toContainText("Writer");
   expect(requests).toEqual([{ id: server.id, allBots: false, botIds: [writer.id] }]);
@@ -232,9 +208,11 @@ test("sets a server tool's approval before any bot uses it", async ({ page }, te
   await page.getByRole("button", { name: "Connect apps", exact: true }).click();
   await openIntegrationsAdd(page, "Manage MCP servers");
   const row = page.getByTestId("mcp-server");
-  const toolEntry = row.getByRole("button", { name: "Tool permissions", exact: true });
+  // An organization server keeps this in its menu.
+  const actions = row.getByRole("button", { name: "Actions for Search Console", exact: true });
   await expect(page.getByTestId("connection-tools")).toBeHidden();
-  await toolEntry.click();
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Tool permissions", exact: true }).click();
   const toolView = page.getByRole("dialog", { name: "Tool permissions", exact: true });
   const permission = toolView.getByRole("combobox", { name: "Submit sitemap", exact: true });
   await expect(permission).toHaveText("Default");
@@ -259,5 +237,5 @@ test("sets a server tool's approval before any bot uses it", async ({ page }, te
   await toolView.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(permission).toHaveText("Block");
   await toolView.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(toolEntry).toBeFocused();
+  await expect(actions).toBeFocused();
 });

@@ -8,6 +8,7 @@ import { artifactsRpc } from "../artifacts/artifacts-rpc.js";
 import { billingRpc } from "../billing/billing-rpc.js";
 import { botsRpc } from "../bots/bots-rpc.js";
 import { serverRpc } from "../clients/server-rpc.js";
+import { browserSyncRpc } from "../computers/browser-sync-rpc.js";
 import { computersRpc } from "../computers/computers-rpc.js";
 import { devicesRpc } from "../devices/devices-rpc.js";
 import { integrationsRpc } from "../integrations/integrations-rpc.js";
@@ -21,11 +22,31 @@ import { skillsRpc } from "../skills/skills-rpc.js";
 import { spacesRpc } from "../spaces/spaces-rpc.js";
 import { threadsRpc } from "../threads/threads-rpc.js";
 
-export const appContract = {
+type AppContractRouter = typeof accountRpc &
+  typeof billingRpc &
+  typeof spacesRpc &
+  typeof serverRpc &
+  typeof browserSyncRpc &
+  typeof computersRpc &
+  typeof devicesRpc &
+  typeof modelsRpc &
+  typeof botsRpc &
+  typeof threadsRpc &
+  typeof meetingsRpc &
+  typeof meetingCalendarRpc &
+  typeof phoneCallsRpc &
+  typeof routinesRpc &
+  typeof artifactsRpc &
+  typeof skillsRpc &
+  typeof integrationsRpc &
+  typeof runsRpc;
+
+export const appContract: AppContractRouter = {
   ...accountRpc,
   ...billingRpc,
   ...spacesRpc,
   ...serverRpc,
+  ...browserSyncRpc,
   ...computersRpc,
   ...devicesRpc,
   ...modelsRpc,
@@ -41,7 +62,7 @@ export const appContract = {
   ...runsRpc,
 };
 
-export type AppContract = typeof appContract;
+export type AppContract = AppContractRouter;
 
 type ProcedurePaths<Router, Prefix extends string = ""> = {
   [Key in keyof Router & string]: Router[Key] extends AnyContractProcedure

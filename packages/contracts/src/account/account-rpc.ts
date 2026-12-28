@@ -1,5 +1,11 @@
 import { oc } from "@orpc/contract";
 import * as z from "zod";
+import {
+  AnnouncementFeedSchema,
+  AnnouncementSchema,
+  AnnouncementUpdateInput,
+  AnnouncementWriteInput,
+} from "../announcements/announcements.js";
 import { ApiKeyNameSchema, ApiKeySchema, CreatedApiKeySchema } from "../bot-access/bot-access.js";
 import { BotAvatarSetSchema } from "../bots/bot-avatar.js";
 import { FEEDBACK_DESCRIPTION_MAX_LENGTH, FEEDBACK_KINDS } from "../bots/builtin-tools.js";
@@ -12,7 +18,11 @@ import { AiConsentQuerySchema, AiConsentStatusSchema } from "./ai-consent.js";
 import {
   AnalyticsChangelogInput,
   AnalyticsModelSignInStepInput,
+  AnalyticsOnboardingChecklistInput,
   AnalyticsScreenInput,
+  AnalyticsVoiceTimingInput,
+  DesktopCheckoutInput,
+  StarterCreditRecoveryInput,
 } from "./analytics.js";
 import { AuditEventListInputSchema, AuditEventPageSchema } from "./audit-events.js";
 import { AppBootstrapSchema, MeSchema, SignupSurveySchema } from "./me.js";
@@ -46,8 +56,16 @@ export const accountRpc = {
     revoke: oc.input(z.object({ id: Id })).output(z.object({ ok: z.literal(true) })),
   },
   analytics: {
+    starterCreditRecovery: oc
+      .input(StarterCreditRecoveryInput)
+      .output(z.object({ attempt: z.number().int().positive().nullable() })),
+    desktopCheckout: oc.input(DesktopCheckoutInput).output(z.object({ ok: z.literal(true) })),
+    voiceTiming: oc.input(AnalyticsVoiceTimingInput).output(z.object({ ok: z.literal(true) })),
     screen: oc.input(AnalyticsScreenInput).output(z.object({ ok: z.literal(true) })),
     changelog: oc.input(AnalyticsChangelogInput).output(z.object({ ok: z.literal(true) })),
+    onboardingChecklist: oc
+      .input(AnalyticsOnboardingChecklistInput)
+      .output(z.object({ ok: z.literal(true) })),
     /** A step of a subscription sign-in only the app can see. */
     modelSignInStep: oc
       .input(AnalyticsModelSignInStepInput)
@@ -81,7 +99,16 @@ export const accountRpc = {
         }),
       )
       .output(z.object({ ok: z.literal(true) })),
-    revoke: oc.input(z.object({ key: z.string().nullable() })).output(AiConsentStatusSchema),
+    revoke: oc
+      .input(
+        z.object({
+          key: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/)
+            .nullable(),
+        }),
+      )
+      .output(AiConsentStatusSchema),
   },
   health: oc.output(z.object({ ok: z.literal(true), version: z.string() })),
   me: oc.output(MeSchema),
@@ -181,6 +208,14 @@ export const accountRpc = {
         }),
       )
       .output(z.object({ ok: z.literal(true) })),
+  },
+  /** Deployment-wide notices every signed-in user can read, newest first, pinned ahead of the rest. */
+  announcements: {
+    list: oc.output(AnnouncementFeedSchema),
+    markRead: oc.output(z.object({ ok: z.literal(true) })),
+    create: oc.input(AnnouncementWriteInput).output(AnnouncementSchema),
+    update: oc.input(AnnouncementUpdateInput).output(AnnouncementSchema),
+    remove: oc.input(z.strictObject({ id: Id })).output(z.object({ ok: z.literal(true) })),
   },
   export: {
     bot: oc.input(botId).output(ExportManifestSchema),

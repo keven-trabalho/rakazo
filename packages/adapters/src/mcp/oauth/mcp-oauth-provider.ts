@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
   OAuthClientProvider,
@@ -112,6 +112,11 @@ export type ProviderOptions = {
   defaultClients?: McpOAuthDefaultClients;
   /** The MCP server's endpoint, which decides whether a default client may be used. */
   mcpEndpoint?: string | null;
+  /**
+   * Keep OAuth writes in memory: `"pre-grant"` holds everything except newly issued tokens from
+   * `saveTokens`; `"all"` also holds `saveTokens` until `prepareForCompletion` runs.
+   */
+  deferPersist?: "pre-grant" | "all";
 };
 
 /** The OpenID Connect scope that asks the authorization server for a refresh token. */
@@ -207,6 +212,10 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
   private served?: OAuthTokens;
   /** The grant storage held when this provider last read or wrote it. */
   private storedGrantKey: string | null;
+  private deferPersist: "none" | "pre-grant" | "all";
+  private readonly verifiersByChallenge = new Map<string, string>();
+  private authorizationPending?: Promise<void>;
+  private completing = false;
 
   constructor(
     readonly serverId: string,
@@ -215,6 +224,7 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
     private readonly options: ProviderOptions = {},
   ) {
     this.storedGrantKey = grantKey(material.oauth?.tokens);
+    this.deferPersist = options.deferPersist ?? "none";
     if (options.redirectUri) {
       this.material.oauth = { ...(this.material.oauth ?? {}), redirectUri: options.redirectUri };
     }
@@ -244,14 +254,25 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
     // Only a registration this client is about to make has to match the server; a
     // pre-registered client was given its method out of band, and this document is
     // then read for its scope alone.
-    const authMethod =
-      this.material.oauthClient || this.deploymentClient()
-        ? undefined
-        : registrationAuthMethod(this.material.oauth?.discoveryState);
+    const discovery = this.discoveryState();
+    const registering =
+      !this.material.oauthClient &&
+      !this.material.oauth?.clientInformation &&
+      !this.deploymentClient();
+    if (
+      registering &&
+      mcpOAuthIssuerHint(discovery?.authorizationServerUrl)?.restrictedRegistration
+    )
+      throw new Error(MCP_DYNAMIC_REGISTRATION_UNSUPPORTED);
+    const authMethod = registering ? registrationAuthMethod(discovery) : undefined;
+    const grants = discovery?.authorizationServerMetadata?.grant_types_supported;
     return {
       redirect_uris: [redirectUri],
       client_name: "Rakazo",
-      grant_types: ["authorization_code", "refresh_token"],
+      grant_types:
+        grants?.length && !grants.includes("refresh_token")
+          ? ["authorization_code"]
+          : ["authorization_code", "refresh_token"],
       response_types: ["code"],
       ...(authMethod ? { token_endpoint_auth_method: authMethod } : {}),
       application_type: applicationType,
@@ -296,6 +317,15 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
       this.material.oauthClient = { ...client, authorization_server: new URL(server).href };
     return information;
   }
+  /** Dynamically registered client held in this flow's OAuth state, without applying fallbacks. */
+  get sessionClientInformation(): OAuthClientInformationMixed | undefined {
+    return this.material.oauth?.clientInformation;
+  }
+  /** Allow `saveTokens` to commit newly issued tokens; keep pre-grant writes deferred when requested. */
+  prepareForCompletion(deferPreGrant: boolean): void {
+    this.completing = true;
+    this.deferPersist = deferPreGrant ? "pre-grant" : "none";
+  }
   /**
    * Take the binding another flow saved for this same client, so the code exchange checks
    * against it instead of this flow's own (possibly different) choice.
@@ -307,6 +337,7 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
     this.material.oauthClient = { ...client, authorization_server: bound };
   }
   async saveClientInformation(value: OAuthClientInformationMixed): Promise<void> {
+    if (this.authorizationUrl && !this.completing) return;
     // The SDK echoes the client it was handed back here, stamped with the issuer. The default
     // lives in the deployment's settings: stored, it would freeze a rotated secret in each user's copy.
     if (this.deploymentClient()?.client_id === value.client_id) return;
@@ -428,6 +459,8 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
       await this.invalidateCredentials("tokens");
       throw new McpReauthorizationRequiredError(this.serverId);
     }
+    while (this.authorizationPending) await this.authorizationPending;
+    if (this.authorizationUrl) return;
     let authorizationUrl: URL;
     try {
       authorizationUrl = validateUrl(url, {
@@ -467,9 +500,36 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
         `MCP authorization URL exceeds ${MAX_AUTHORIZATION_URL_LENGTH} characters`,
       );
     this.authorizationUrl = authorizationUrl;
+    const challenge = authorizationUrl.searchParams.get("code_challenge");
+    const matched = challenge ? this.verifiersByChallenge.get(challenge) : undefined;
+    if (matched && this.material.oauth?.codeVerifier !== matched) {
+      this.oauth().codeVerifier = matched;
+      let persistFailed = false;
+      let persistError: unknown;
+      const finish = (async () => {
+        try {
+          await this.persist();
+        } catch (error) {
+          this.authorizationUrl = undefined;
+          persistFailed = true;
+          persistError = error;
+          return;
+        } finally {
+          this.authorizationPending = undefined;
+        }
+        this.options.onAuthorization?.(authorizationUrl);
+      })();
+      this.authorizationPending = finish;
+      await finish;
+      if (persistFailed) throw persistError;
+      return;
+    }
     this.options.onAuthorization(authorizationUrl);
   }
   async saveCodeVerifier(value: string): Promise<void> {
+    if (this.authorizationUrl) return;
+    this.verifiersByChallenge.set(createHash("sha256").update(value).digest("base64url"), value);
+    this.verifiersByChallenge.set(value, value);
     this.oauth().codeVerifier = value;
     await this.persist();
   }
@@ -482,6 +542,7 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
     return canonicalResource(resource, this.options.allowPrivateEndpoint);
   }
   async saveDiscoveryState(value: OAuthDiscoveryState): Promise<void> {
+    if (this.authorizationUrl && !this.completing) return;
     this.oauth().discoveryState = value;
     await this.persist();
   }
@@ -495,6 +556,7 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
   async invalidateCredentials(
     scope: "all" | "client" | "tokens" | "verifier" | "discovery",
   ): Promise<void> {
+    if (scope === "all" || scope === "verifier") this.verifiersByChallenge.clear();
     if (scope === "all") {
       const redirectUri = this.redirectUrl;
       this.material.oauth = redirectUri ? { redirectUri } : undefined;
@@ -517,6 +579,7 @@ export class StoredMcpOAuthProvider implements OAuthClientProvider {
 
   /** `issued` marks a write carrying tokens the server just issued, which replace any stored grant. */
   private async persist(issued = false): Promise<void> {
+    if (this.deferPersist === "all" || (this.deferPersist === "pre-grant" && !issued)) return;
     const snapshot = structuredClone(this.material);
     const held = this.material.oauth?.tokens;
     const storedGrantKey = issued ? undefined : this.storedGrantKey;

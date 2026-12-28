@@ -26,6 +26,7 @@ import {
   assertCanChangeLockedBot,
   BotCreationLockedError,
   cancelRunsInTransaction,
+  clearedPrimaryBot,
   computerScopeKey,
   createRepos,
   createThreadMessageInTransaction,
@@ -205,22 +206,12 @@ async function ensureSpawnRun(
         blocks: [{ kind: "text", text: input.prompt }],
         runId: input.sourceRunId,
       });
-      const task = await tx.task.create({
-        data: {
-          spaceId: input.spaceId,
-          botId: input.botId,
-          threadId: input.threadId,
-          userId: input.userId,
-          prompt: input.prompt,
-          status: "queued",
-        },
-      });
       return tx.run.create({
         data: {
           spaceId: input.spaceId,
           botId: input.botId,
           threadId: input.threadId,
-          taskId: task.id,
+          prompt: input.prompt,
           userId: input.userId,
           status: "queued",
           trigger: "spawn",
@@ -363,10 +354,7 @@ export async function archiveBot(
       where: { controlBotId: bot.id, controlLeaseId: { not: null } },
       select: { spaceId: true, controlLeaseId: true },
     });
-    await tx.computer.updateMany({
-      where: { controlBotId: bot.id },
-      data: RELEASED_CONTROL,
-    });
+    await tx.computer.updateMany({ where: { controlBotId: bot.id }, data: RELEASED_CONTROL });
     for (const { spaceId, controlLeaseId } of held) {
       await draftRecordingsOfLeaseInTransaction(tx, { spaceId, leaseId: controlLeaseId! });
     }
@@ -380,7 +368,7 @@ export async function archiveBot(
     if (options?.actor) await assertCanChangeLockedBot(tx, options.actor, bot.id, false, true);
     await tx.bot.update({
       where: { id: bot.id },
-      data: { archivedAt: bot.archivedAt ?? now, pinned: false },
+      data: { archivedAt: bot.archivedAt ?? now, pinned: false, ...clearedPrimaryBot },
     });
     return {
       cancelledRuns: cancelled,
@@ -603,7 +591,7 @@ export async function destroyBot(
   ];
   await Promise.all(
     stoppedGroupBots.map(async (stoppedBot) => {
-      if (!stoppedBot.computer?.providerRef) return;
+      if (!stoppedBot.computer?.providerRef || screenIsAsleep(stoppedBot.computer.state)) return;
       await deps.sandbox
         .releaseScreen?.(toComputerRef(stoppedBot.computer), {
           ...context,
@@ -773,7 +761,7 @@ async function detachBotFromGroups(tx: Prisma.TransactionClient, botId: string) 
           botId: true,
           bot: {
             select: {
-              computer: { select: { homeKey: true, kind: true, providerRef: true } },
+              computer: { select: { homeKey: true, kind: true, providerRef: true, state: true } },
             },
           },
         },
@@ -834,6 +822,11 @@ function archivedMemoryDirectory(name: string, botId: string) {
   return `Archived bots/${safeName} (${botId})`;
 }
 
+// Releasing a screen runs a command that can resume a sleeping computer.
+function screenIsAsleep(state: string) {
+  return state === "stopped" || state === "suspended";
+}
+
 async function releaseTeamComputerScreen(
   deps: BotLifecycleDeps,
   bot: LifecycleBot,
@@ -842,13 +835,10 @@ async function releaseTeamComputerScreen(
   options?: { cancelRunWork?: boolean },
 ) {
   const computer = await sharedTeamComputer(deps, bot, dedicatedId);
-  if (!computer?.providerRef) return computer;
-  // archive_bot runs inside the parent bot, and hard delete can omit botId.
-  // Release this bot's screen; the caller's lease must not veto or redirect it.
-  // Profile removal waits on the browser stop. A timed-out or failed stop can
-  // return while Chromium is still exiting, and that process would recreate
-  // the profile. A stop that succeeds and then fails while reacquiring the
-  // screen lock or clearing the slot still removes the profile.
+  if (!computer?.providerRef || screenIsAsleep(computer.state)) return computer;
+  // Target this bot even when the caller holds a different screen lease.
+  // Chromium can recreate its profile until it exits. A confirmed stop permits
+  // profile removal even if clearing the slot or reacquiring the lock failed.
   try {
     await deps.sandbox.releaseScreen?.(toComputerRef(computer), {
       ...context,
@@ -969,10 +959,8 @@ async function removeTeamBotWorkspace(
   context: AdapterContext,
 ) {
   if (!isTeamBotFolderName(bot.id)) return;
-  // Look the Space's Team Computer up by scope: a bot moved to its own computer can still have
-  // a folder there. The space's Team Computer from before each person got their own still holds
-  // the folders and browser profiles of every member's bots from then. Any other team computer
-  // in the space drops them on boot (botDeletion).
+  // Bots can leave folders on their previous team and legacy computers.
+  // Other team computers clean up on boot using botDeletion.
   const teamUserId = await teamComputerUserId(deps.prisma, bot);
   const [own, legacy] = await Promise.all([
     deps.prisma.computer.findUnique({

@@ -1,6 +1,7 @@
 """Classify pull-request merge commits in disposable repositories, without network access."""
 
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -15,7 +16,7 @@ def git(root, *args):
     return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.DEVNULL, text=True)
 
 
-def areas(change):
+def areas(change, head_ref=""):
     """Commit `change(root)` on a branch, merge it into the base, and classify the merge commit."""
     with tempfile.TemporaryDirectory() as directory:
         root = pathlib.Path(directory)
@@ -38,7 +39,8 @@ def areas(change):
         git(root, "add", "-A")
         git(root, "commit", "-qm", "unrelated main commit")
         git(root, "merge", "-q", "--no-ff", "-m", "merge", "pr")
-        output = subprocess.check_output(["bash", str(SCRIPT)], cwd=root, text=True)
+        env = {**os.environ, "HEAD_REF": head_ref}
+        output = subprocess.check_output(["bash", str(SCRIPT)], cwd=root, env=env, text=True)
         return dict(line.split("=", 1) for line in output.split())
 
 
@@ -63,7 +65,7 @@ def vitest_config_files(config):
     return sorted(paths)
 
 
-AREAS = ("web", "e2e", "www", "native", "compose", "all_packages")
+AREAS = ("web", "e2e", "www", "native", "compose", "all_packages", "computer_lifecycle", "database_models")
 EVERY_SHARD = "[1,2,3,4]"
 
 
@@ -85,12 +87,26 @@ class ChangedAreasTests(unittest.TestCase):
             ("docs/getting-started.md", expect("www", unit="[1]")),
             ("apps/www/src/page.astro", expect("www", unit="[1]")),
             ("apps/www/package.json", expect(*EVERY_BROWSER_AREA, "all_packages")),
-            ("apps/exact/app.forma", expect("web")),
-            ("apps/worker/src/index.ts", expect("web")),
+            ("apps/worker/src/index.ts", expect("web", "computer_lifecycle")),
+            ("apps/api/src/account/ai-decisions.ts", expect(*PRODUCT, "database_models")),
+            ("packages/adapters/src/runs/wakeups/run-wakeup.postgres.test.ts", expect("database_models")),
+            ("packages/db/src/threads/events.ts", expect(*PRODUCT, "database_models")),
+            ("scripts/formal-models/run-lease.tla", expect(*PRODUCT, "all_packages", "database_models")),
+            ("apps/api/src/app.ts", expect(*PRODUCT, "computer_lifecycle")),
+            ("apps/api/src/http/run-drain.postgres.test.ts", expect("computer_lifecycle")),
+            ("packages/adapters/src/runs/lifecycle/run-drain.postgres.test.ts", expect("computer_lifecycle")),
+            ("packages/adapters/src/runs/turn/run-model-turn.ts", expect(*PRODUCT, "computer_lifecycle")),
             ("packages/adapters/src/slack.ts", expect("web", "e2e")),
             ("packages/adapters/src/runtime/scripted-runtime.ts", expect("web", "e2e")),
             ("packages/adapters/src/computers/host/host-computer-runner.ts", expect("web", "e2e", "native")),
-            ("packages/adapters/src/computers/computer-workspace.ts", expect("web", "e2e", "native")),
+            ("packages/db/prisma/migrations/20260101000000_update/migration.sql", expect(*PRODUCT, "computer_lifecycle")),
+            ("apps/api/src/routes/computer.ts", expect("web", "e2e", "computer_lifecycle")),
+            ("apps/api/src/computers/computer-stop.postgres.test.ts", expect("computer_lifecycle")),
+            ("packages/testkit/src/computers/computer-approval.postgres.test.ts", expect("computer_lifecycle")),
+            ("packages/adapters/src/computers/computer-workspace.ts", expect("web", "e2e", "native", "computer_lifecycle")),
+            ("packages/adapters/src/computers/computer-lifecycle.postgres.test.ts", expect("computer_lifecycle")),
+            ("packages/adapters/src/computers/computer-execution-lease.ts", expect(*PRODUCT, "native", "computer_lifecycle")),
+            ("packages/adapters/src/providers/computer/boat/boat-restore.ts", expect(*PRODUCT, "computer_lifecycle")),
             ("packages/adapters/src/providers/computer/e2b/e2b-sandbox.ts", expect("web", "e2e")),
             ("packages/adapters/src/providers/computer/desktop/desktop-sandbox.ts", expect("web", "e2e", "native")),
             (
@@ -98,7 +114,7 @@ class ChangedAreasTests(unittest.TestCase):
                 expect("web", "e2e", "native"),
             ),
             ("packages/adapters/src/storage/file-handle-path.ts", expect("web", "e2e", "native")),
-            ("packages/adapters/src/storage/workspace-save-policy.ts", expect("web", "e2e", "native")),
+            ("packages/adapters/src/storage/workspace-save-policy.ts", expect(*PRODUCT, "native", "computer_lifecycle")),
             ("packages/core/src/node/desktop-runtime.ts", expect(*EVERY_BROWSER_AREA, "native")),
             (
                 "infra/compose/docker-compose.prod.yml",
@@ -108,7 +124,8 @@ class ChangedAreasTests(unittest.TestCase):
             ("apps/web/src/components/Button.test.tsx", expect()),
             ("packages/core/src/runs/run-error.test.ts", expect()),
             ("packages/adapters/src/computers/host/host-computer.test.ts", expect("native")),
-            ("apps/web/e2e/chat/basic.spec.ts", expect("web", "e2e")),
+            ("apps/web/e2e/chat/basic.spec.ts", expect("e2e", unit="[]")),
+            ("apps/web/e2e/fixtures/app-marks/slack.svg", expect("e2e")),
             ("infra/sandboxes/computer/start.sh", expect(*PRODUCT, "all_packages")),
             ("infra/sandboxes/computer/Dockerfile", expect(*PRODUCT, "all_packages")),
             ("infra/sandboxes/supervisor/Dockerfile", expect(*PRODUCT, "all_packages")),
@@ -116,7 +133,10 @@ class ChangedAreasTests(unittest.TestCase):
             ("infra/updater/src/compose-env.ts", expect(*PRODUCT)),
             ("apps/mobile/package.json", expect(*PRODUCT, "all_packages")),
             ("tsconfig.base.json", expect(*EVERY_BROWSER_AREA, "all_packages")),
-            ("scripts/build-server.mjs", expect(*PRODUCT, "all_packages")),
+            ("scripts/build-server.mjs", expect(*PRODUCT, "native", "all_packages")),
+            ("scripts/build-server-bundle.mjs", expect(*PRODUCT, "native", "all_packages")),
+            ("packages/db/src/database/deferred-migrations.ts", expect(*PRODUCT, "native")),
+            ("apps/api/src/cli/migrate-database.ts", expect(*PRODUCT, "native")),
             ("scripts/feature-map/feature-map.mjs", expect("web", "all_packages")),
             (
                 "scripts/setup-worktree.mjs",
@@ -184,6 +204,10 @@ class ChangedAreasTests(unittest.TestCase):
             git(root, "mv", "apps/web/src/logo.svg", "apps/mobile/assets/logo.svg")
 
         self.assertEqual(areas(move), expect("web", "e2e"))
+
+    def test_a_release_pull_request_runs_every_suite(self):
+        self.assertEqual(areas(write("CHANGELOG.md"), head_ref="release/v1.2.3"), expect(*AREAS))
+        self.assertEqual(areas(write("CHANGELOG.md"), head_ref="feature/release/v1"), expect(unit="[]"))
 
     def test_browser_clients_skip_the_postgres_journeys(self):
         cases = [

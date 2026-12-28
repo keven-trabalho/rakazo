@@ -10,6 +10,17 @@ export const TH_MESSAGES: Record<string, string> = {
   "Hide {name}": "ซ่อน {name}",
   "Hide Others": "ซ่อนอื่น ๆ",
   "Show All": "แสดงทั้งหมด",
+  "Menu bar chat": "แชตในแถบเมนู",
+  "Show message previews in menu bar": "แสดงตัวอย่างข้อความในแถบเมนู",
+  Expand: "ขยาย",
+  "No messages yet": "ยังไม่มีข้อความ",
+  Reply: "ตอบกลับ",
+  "Loading…": "กำลังโหลด…",
+  "Load more": "โหลดเพิ่มเติม",
+  Unread: "ยังไม่ได้อ่าน",
+  "Working…": "กำลังทำงาน…",
+  "Could not send the message": "ส่งข้อความไม่สำเร็จ",
+  "Couldn't load conversation": "โหลดการสนทนาไม่ได้",
   "Quick Ask": "ถามด่วน",
   "Open Rakazo": "เปิด Rakazo",
   "Recent Bots": "บอทล่าสุด",
@@ -48,6 +59,7 @@ export const TH_MESSAGES: Record<string, string> = {
   "Checking for Updates…": "กำลังตรวจสอบการอัปเดต…",
   "Downloading Update…": "กำลังดาวน์โหลดการอัปเดต…",
   "Restart to Update…": "เริ่มใหม่เพื่ออัปเดต…",
+  "Installing Update…": "กำลังติดตั้งอัปเดต…",
   "Downloading Rakazo {version}…": "กำลังดาวน์โหลด Rakazo {version}…",
   "Rakazo {version} is ready to install.": "Rakazo {version} พร้อมติดตั้งแล้ว",
   Restart: "เริ่มใหม่",
@@ -70,6 +82,23 @@ export const TH_MESSAGES: Record<string, string> = {
     "อนุญาตให้ผู้ให้บริการเสียงอ่านเนื้อหาและควบคุม {app} ขณะที่คุณพูดไหม",
   "It will receive your audio and window text, and may see images of the whole app window.":
     "ผู้ให้บริการจะได้รับเสียงของคุณและข้อความในหน้าต่าง และอาจเห็นภาพของหน้าต่างแอปทั้งบาน",
+  "Allow your voice provider to read and control apps you switch to during this session, starting with {app}?":
+    "อนุญาตให้ผู้ให้บริการเสียงอ่านและควบคุมแอปที่คุณสลับไปใช้ในเซสชันนี้ โดยเริ่มจาก {app} ไหม",
+  "Live control": "ควบคุมแบบเรียลไทม์",
+  "Click the app you want to control by voice.": "คลิกแอปที่ต้องการควบคุมด้วยเสียง",
+  "your voice provider": "ผู้ให้บริการเสียงของคุณ",
+  "Allow {provider} to control apps when you start Live?":
+    "อนุญาตให้ {provider} ควบคุมแอปเมื่อคุณเริ่มควบคุมแบบเรียลไทม์ไหม",
+  "{provider} receives your commands as text and can read and control apps, including seeing images of their windows. Audio stays on this Mac unless you turn off local transcription. You can forget this approval in Live control settings.":
+    "{provider} จะได้รับคำสั่งของคุณเป็นข้อความ และสามารถอ่านเนื้อหาและควบคุมแอป รวมถึงดูภาพหน้าต่างแอปได้ ระบบจะไม่ส่งเสียงออกจาก Mac เครื่องนี้ เว้นแต่คุณจะปิดการถอดเสียงในเครื่อง คุณเพิกถอนสิทธิ์นี้ได้ในการตั้งค่าการควบคุมแบบเรียลไทม์",
+  "{provider} receives your audio and can read and control apps you ask Live to open, including seeing images of their windows. You can forget this approval in Live control settings.":
+    "{provider} จะได้รับเสียงของคุณ และสามารถอ่านเนื้อหาและควบคุมแอปที่คุณขอให้เปิดผ่านการควบคุมแบบเรียลไทม์ รวมถึงดูภาพหน้าต่างแอปเหล่านั้นได้ คุณเพิกถอนสิทธิ์นี้ได้ในการตั้งค่าการควบคุมแบบเรียลไทม์",
+  "Live starts with {app} and can switch apps. {provider} receives your audio, window text and images of app windows. This applies to future Live sessions on this device. You can forget this approval in Live control settings.":
+    "การควบคุมแบบเรียลไทม์จะเริ่มที่ {app} และสามารถสลับไปยังแอปอื่นได้ {provider} จะได้รับเสียงของคุณ ข้อความในหน้าต่าง และภาพหน้าต่างแอป การอนุญาตนี้จะมีผลกับเซสชันการควบคุมแบบเรียลไทม์ในครั้งต่อไปบนอุปกรณ์นี้ด้วย คุณเพิกถอนสิทธิ์นี้ได้ในการตั้งค่าการควบคุมแบบเรียลไทม์",
+  "Allow hands-free Live on this device": "อนุญาตให้ควบคุมแบบเรียลไทม์โดยไม่ต้องใช้มือบนอุปกรณ์นี้",
+  "Hands-free Live can switch apps, click and fill empty fields without asking. Nearby voices or misleading screens could trigger actions.":
+    "ในโหมดแฮนด์ฟรี ระบบควบคุมแบบเรียลไทม์สามารถสลับแอป คลิก และกรอกช่องว่างได้โดยไม่ต้องขออนุญาต เสียงพูดที่อยู่ใกล้หรือเนื้อหาบนหน้าจอที่ทำให้เข้าใจผิดอาจทำให้ระบบดำเนินการได้",
+  "Allow and start Live": "อนุญาตและเริ่มควบคุมแบบเรียลไทม์",
   "Start live control": "เริ่มควบคุมแบบเรียลไทม์",
   "Allow local computer access?": "อนุญาตให้เข้าถึงคอมพิวเตอร์ในเครื่องไหม",
   "Allow bots to use this computer?": "อนุญาตให้บอทใช้คอมพิวเตอร์เครื่องนี้ไหม",
@@ -252,6 +281,9 @@ export const TH_MESSAGES: Record<string, string> = {
   "{name} was removed.": "{name} ถูกลบแล้ว",
   "Move to Trash": "ย้ายไปที่ถังขยะ",
   "Can't read this part of the screen.": "อ่านส่วนนี้ของหน้าจอไม่ได้",
+  "Click something to ask about it, or drag to select an area.": "คลิกสิ่งที่ต้องการถาม หรือลากเพื่อเลือกพื้นที่",
+  "Drag the app into the list and turn it on.": "ลากแอปไปไว้ในรายการแล้วเปิดใช้งาน",
+  "Return to Rakazo": "กลับไปที่ Rakazo",
   "Point and Ask works in other apps. Move Rakazo out of the way.":
     "ใช้ «ชี้แล้วถาม» ได้ในแอปอื่น เลื่อนหน้าต่าง Rakazo ไปด้านข้าง",
   "Can't tell which window is on top here.": "บอกไม่ได้ว่าหน้าต่างใดอยู่บนสุดตรงนี้",
@@ -273,4 +305,26 @@ export const TH_MESSAGES: Record<string, string> = {
   "Can’t reach {host}": "ไม่สามารถเชื่อมต่อกับ {host} ได้",
   "Reconnecting…": "กำลังเชื่อมต่อใหม่…",
   "Switch server": "เปลี่ยนเซิร์ฟเวอร์",
+  "Let bots on {host} use Calendar?": "อนุญาตให้บอทบน {host} ใช้ปฏิทินหรือไม่",
+  "They can read your events and add new ones.": "บอทจะอ่านกิจกรรมของคุณและเพิ่มกิจกรรมใหม่ได้",
+  "Let bots on {host} use Reminders?": "อนุญาตให้บอทบน {host} ใช้เตือนความจำหรือไม่",
+  "They can read your reminders, add new ones and mark them done.":
+    "บอทจะอ่านเตือนความจำของคุณ เพิ่มรายการใหม่ และทำเครื่องหมายว่าเสร็จแล้วได้",
+  "Let bots on {host} use Notes?": "อนุญาตให้บอทบน {host} ใช้โน้ตหรือไม่",
+  "They can read your notes and create new ones.": "บอทจะอ่านโน้ตของคุณและสร้างโน้ตใหม่ได้",
+  "Let bots on {host} use Messages?": "อนุญาตให้บอทบน {host} ใช้ข้อความหรือไม่",
+  "They can read your texts. You approve each text before it is sent.":
+    "บอทจะอ่านข้อความของคุณได้ คุณต้องอนุมัติทุกข้อความก่อนส่ง",
+  "Let bots on {host} use Contacts?": "อนุญาตให้บอทบน {host} ใช้รายชื่อหรือไม่",
+  "They can search your contacts.": "บอทจะค้นหารายชื่อของคุณได้",
+  "Let bots on {host} use Mail?": "อนุญาตให้บอทบน {host} ใช้เมลหรือไม่",
+  "They can search and read your email and save drafts.":
+    "บอทจะค้นหาและอ่านอีเมลของคุณ และบันทึกฉบับร่างได้",
+  "Let bots on {host} see this Mac’s location?": "อนุญาตให้บอทบน {host} ดูตำแหน่งของ Mac เครื่องนี้หรือไม่",
+  "They can see where this Mac is.": "บอทจะเห็นว่า Mac เครื่องนี้อยู่ที่ไหน",
+  "You can revoke access from the app menu.": "คุณเพิกถอนสิทธิ์เข้าถึงได้จากเมนูแอป",
+  "Send this text to {recipient}?": "ส่งข้อความนี้ถึง {recipient} หรือไม่",
+  "From a bot on {host}": "จากบอทบน {host}",
+  Send: "ส่ง",
+  "Revoke Mac App Access": "เพิกถอนสิทธิ์เข้าถึงแอป Mac",
 };

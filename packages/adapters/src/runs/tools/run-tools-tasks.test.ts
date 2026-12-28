@@ -57,7 +57,7 @@ function groupRun() {
     githubEnabled: false,
     messageProvider: null,
     emailSenders: null,
-    eventFilters: {},
+    subscriptions: [],
   });
   const findMany = vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
     matches(where).map(saved),
@@ -179,6 +179,15 @@ describe("routine tools in a group run", () => {
     };
     expect(catalog.routines.map((row) => [row.routineId, row.inThisChat])).toEqual(marks);
     expect(catalog.routinesNote).toBe(note);
+  });
+
+  it("reads one of the bot's routines by id, and not another bot's", async () => {
+    const { ctx, call } = groupRun();
+    const read = (routineId: string) =>
+      taskTools.schedule_list!(ctx, call("schedule_list", { routineId, offset: null }));
+    const one = (await read("routine-web")) as { routines: { routineId: string }[] };
+    expect(one.routines.map((row) => row.routineId)).toEqual(["routine-web"]);
+    await expect(read("routine-peer")).resolves.toEqual({ error: "Schedule not found." });
   });
 
   it("refuses to change a listed routine from another chat, saying where it is", async () => {

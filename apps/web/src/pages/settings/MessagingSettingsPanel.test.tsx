@@ -29,7 +29,7 @@ const messaging = vi.hoisted(() => ({
     remove: vi.fn(),
   },
   deployment: {
-    list: vi.fn(async () => ({ available: false, providers: [] })),
+    list: vi.fn(async (): Promise<unknown> => ({ available: false, providers: [] })),
     save: vi.fn(),
     setEnabled: vi.fn(),
     remove: vi.fn(),
@@ -216,6 +216,69 @@ function rowButton(app: string, label: string, detail = "") {
   if (!button) throw new Error(`no ${label} on ${app}`);
   return button;
 }
+
+it("opens the server setup form without any active chat apps", async () => {
+  messaging.status.mockResolvedValue({
+    ...statusWith([]),
+    providers: [],
+    canManageDeployment: true,
+  });
+  messaging.deployment.list.mockResolvedValueOnce({
+    available: true,
+    providers: [
+      {
+        provider: "telegram",
+        label: "Telegram",
+        configured: false,
+        enabled: false,
+        source: "none",
+        webhookUrl: "https://api.example.test/api/v1/messaging/webhook/telegram",
+        fields: [{ key: "botToken", label: "Bot token", required: true, secret: true }],
+      },
+    ],
+  });
+  await renderOverlay();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  const setup = container.querySelector<HTMLButtonElement>(
+    '[data-testid="deployment-messaging-settings"] button',
+  );
+  expect(setup).not.toBeNull();
+  await act(async () => setup!.click());
+  expect(container.querySelector('input[type="password"]')).not.toBeNull();
+});
+
+it("keeps the next chat app editor open when a previous save finishes refreshing", async () => {
+  messaging.status.mockResolvedValue({ ...statusWith([]), canManageDeployment: true });
+  const list = {
+    available: true,
+    providers: ["Telegram", "Slack"].map((label) => ({
+      provider: label.toLowerCase(),
+      label,
+      configured: false,
+      enabled: false,
+      source: "none",
+      fields: [],
+    })),
+  };
+  const refresh = deferred<typeof list>();
+  messaging.deployment.list.mockResolvedValueOnce(list).mockReturnValueOnce(refresh.promise);
+  messaging.deployment.save.mockResolvedValueOnce(undefined);
+  await renderOverlay();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  const setup = (index: number) =>
+    container.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="deployment-messaging-settings"] button',
+    )[index]!;
+  await act(async () => setup(0).click());
+  await act(async () => container.querySelector("form")!.requestSubmit());
+  expect(messaging.deployment.save).toHaveBeenCalledTimes(1);
+  expect(container.querySelector("form")).toBeNull();
+  await act(async () => setup(1).click());
+  expect(container.querySelector("form")?.textContent).toContain("Slack");
+  await act(async () => refresh.resolve(list));
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(container.querySelector("form")?.textContent).toContain("Slack");
+});
 
 function telegramItem() {
   return rowButton("Telegram", "Connect");

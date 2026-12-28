@@ -20,10 +20,82 @@ function hook(config: DesktopSetup | null = setup) {
 }
 
 describe("server header hook", () => {
+  it("marks only app RPCs and native verification on the configured Mac origin", () => {
+    const register = vi.fn();
+    const remove = installServerHeaders(
+      { webRequest: { onBeforeSendHeaders: register } } as unknown as Session,
+      null,
+      7,
+      undefined,
+      setup.serverUrl,
+    );
+    const send = (url: string, frame?: string, origin?: string) => {
+      const callback = vi.fn();
+      register.mock.calls[0]![0](
+        {
+          method: "POST",
+          url,
+          webContentsId: frame ? 7 : -1,
+          frame: frame ? { url: frame } : undefined,
+          requestHeaders: {
+            "Sec-Rakazo-Native-Device": "1",
+            ...(origin ? { Origin: origin } : {}),
+          },
+        },
+        callback,
+      );
+      return callback.mock.calls[0]![0].requestHeaders;
+    };
+    const url = `${setup.serverUrl}/rpc/threads/send`;
+    expect(send(url, setup.serverUrl)).toEqual({ "sec-rakazo-native-device": "1" });
+    expect(send(url, undefined, setup.serverUrl)).toHaveProperty("sec-rakazo-native-device", "1");
+    expect(send(url, "https://other.example")).toEqual({});
+    expect(send("https://other.example/rpc/threads/send", setup.serverUrl)).toEqual({});
+    expect(send(url)).toEqual({});
+    const pending = `${setup.serverUrl}/rpc/threads/nativeCalendarPending`;
+    expect(send(pending)).toEqual({ "sec-rakazo-native-device": "1" });
+    remove?.();
+    expect(send(pending)).toEqual({});
+  });
+
   it("does not register without configured headers", () => {
     expect(hook(null)).not.toHaveBeenCalled();
     expect(hook({ ...setup, headers: {} })).not.toHaveBeenCalled();
     expect(hook({ mode: "existing", serverUrl: setup.serverUrl })).not.toHaveBeenCalled();
+  });
+
+  it("retains only explicit native access headers after the last window closes", () => {
+    const register = vi.fn();
+    const session = { webRequest: { onBeforeSendHeaders: register } } as unknown as Session;
+    const close = installServerHeaders(session, setup, 7, undefined, setup.serverUrl);
+    const stop = installServerHeaders(session, setup, Symbol("mini-chat"));
+    expect(register).toHaveBeenCalledOnce();
+    close?.();
+
+    function send(id: number | undefined, token?: string, origin = setup.serverUrl) {
+      const callback = vi.fn();
+      register.mock.calls[0]![0](
+        {
+          method: "POST",
+          url: `${origin}/rpc/me`,
+          webContentsId: id,
+          requestHeaders: { Origin: setup.serverUrl, ...(token && { "x-access-token": token }) },
+        },
+        callback,
+      );
+      return callback.mock.calls[0]![0].requestHeaders;
+    }
+
+    const plain = { Origin: setup.serverUrl };
+    for (const id of [-1, undefined]) {
+      expect(send(id, "fake-secret")).toEqual({ ...plain, "x-access-token": "fake-secret" });
+      expect(send(id)).toEqual(plain);
+      expect(send(id, "stale")).toEqual(plain);
+      expect(send(id, "fake-secret", "https://server.example")).toEqual(plain);
+    }
+    expect(send(7, "fake-secret")).toEqual(plain);
+    stop?.();
+    expect(send(-1, "fake-secret")).toEqual(plain);
   });
 
   it("preserves browser language in a window without the other server's override", () => {
